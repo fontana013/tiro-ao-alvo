@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>🎯 Tiro ao Alvo - Arcade Responsivo</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: linear-gradient(to top, #2c3e50 0%, #3498db 100%);
+    font-family: 'Press Start 2P', cursive;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  #gameCanvas {
+    background: #a3d9ff;
+    border: 4px solid #222;
+    border-radius: 12px;
+    box-shadow: 0 0 30px #0af;
+    image-rendering: pixelated;
+    cursor: crosshair;
+    max-width: 95vw;
+    height: auto;
+    aspect-ratio: 5 / 3;
+    touch-action: manipulation;
+  }
+  #hud {
+    margin-top: 12px;
+    background: rgba(0,0,0,0.75);
+    padding: 12px 30px;
+    border-radius: 12px;
+    font-size: 16px;
+    letter-spacing: 2px;
+    text-shadow: 0 0 4px #0ff;
+    display: flex;
+    gap: 40px;
+    width: fit-content;
+  }
+  #start-screen, #end-screen {
+    position: fixed;
+    background: rgba(0,0,0,0.85);
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 40px 60px;
+    border-radius: 16px;
+    text-align: center;
+    max-width: 90vw;
+    box-shadow: 0 0 20px #0ff;
+    z-index: 1000;
+  }
+  #start-screen h1, #end-screen h1 {
+    font-size: 24px;
+    margin-bottom: 16px;
+    color: #0ff;
+    text-shadow:
+       -1px -1px 0 #000,
+        1px -1px 0 #000,
+       -1px  1px 0 #000,
+        1px  1px 0 #000;
+  }
+  #start-screen p, #end-screen p {
+    font-size: 12px;
+    margin-bottom: 24px;
+    color: #ddd;
+  }
+  button {
+    font-family: 'Press Start 2P', cursive;
+    font-size: 14px;
+    padding: 14px 24px;
+    background: #0ff;
+    color: #003;
+    border: none;
+    border-radius: 10px;
+    box-shadow: 0 4px #009999;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    user-select: none;
+  }
+  button:hover {
+    background: #00e6e6;
+    box-shadow: 0 6px #006666;
+  }
+  button:active {
+    box-shadow: 0 2px #006666;
+    transform: translateY(2px);
+  }
+
+  /* LOCALIZAÇÃO inicialmente escondida */
+  #location {
+    display: none;
+    margin-top: 15px;
+    font-size: 12px;
+    color: #0ff;
+    text-shadow:
+       -1px -1px 0 #000,
+        1px -1px 0 #000,
+       -1px  1px 0 #000,
+        1px  1px 0 #000;
+  }
+</style>
+</head>
+<body>
+
+<div id="start-screen">
+  <h1>🎯 TIRO AO ALVO</h1>
+  <p>Atire no alvo que se move! Ele fica menor e mais rápido a cada acerto.</p>
+  <button id="start-btn">▶ INICIAR JOGO</button>
+</div>
+
+<div id="end-screen" style="display:none;">
+  <h1>🏁 FIM DE JOGO!</h1>
+  <p id="final-score"></p>
+  <button id="restart-btn">🔄 JOGAR NOVAMENTE</button>
+</div>
+
+<canvas id="gameCanvas" width="800" height="480" style="display:none;"></canvas>
+
+<div id="hud" style="display:none;">
+  <div>Pontos: <span id="score">0</span></div>
+  <div>Tempo: <span id="timer">30</span>s</div>
+</div>
+
+<div id="location"></div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  const startScreen = document.getElementById('start-screen');
+  const endScreen = document.getElementById('end-screen');
+  const finalScoreEl = document.getElementById('final-score');
+  const startBtn = document.getElementById('start-btn');
+  const restartBtn = document.getElementById('restart-btn');
+  const hud = document.getElementById('hud');
+  const scoreEl = document.getElementById('score');
+  const timerEl = document.getElementById('timer');
+  const locationDiv = document.getElementById('location');
+
+  // Função para checar se é você pelo parâmetro user=fontana na URL
+  function isUserFontana() {
+    const urlParams = new URLSearchParams(window.location.search);
+    return urlParams.get('user') === 'fontana';
+  }
+
+  // Ajusta canvas pra responsividade no resize e mobile
+  function resizeCanvas() {
+    const maxWidth = window.innerWidth * 0.95;
+    const maxHeight = window.innerHeight * 0.7;
+
+    let newWidth = 800;
+    let newHeight = 480;
+
+    if (newWidth > maxWidth) {
+      newWidth = maxWidth;
+      newHeight = newWidth * (480 / 800);
+    }
+    if (newHeight > maxHeight) {
+      newHeight = maxHeight;
+      newWidth = newHeight * (800 / 480);
+    }
+
+    canvas.style.width = newWidth + 'px';
+    canvas.style.height = newHeight + 'px';
+  }
+
+  // Game variables
+  let score = 0;
+  let timeLeft = 30;
+  let target = { x: 0, y: 0, radius: 50 };
+  let speed = 2.0;
+  let direction = { x: 1, y: 1 };
+  let running = false;
+
+  // Audio context para som de tiro
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  function playShootSound() {
+    const oscillator = audioCtx.createOscillator();
+    const gainNode = audioCtx.createGain();
+
+    oscillator.type = 'square';
+    oscillator.frequency.setValueAtTime(1000, audioCtx.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(400, audioCtx.currentTime + 0.1);
+
+    gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+    gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+
+    oscillator.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+
+    oscillator.start();
+    oscillator.stop(audioCtx.currentTime + 0.1);
+  }
+
+  // --- Paisagem pixel art aprimorada ---
+  const width = canvas.width;
+  const height = canvas.height;
+  const grassHeight = 90;
+
+  const mountainLayers = [
+    [
+      { x: 40, y: 360, width: 180, height: 120, color: '#657b83' },
+      { x: 280, y: 370, width: 200, height: 130, color: '#657b83' },
+      { x: 560, y: 370, width: 160, height: 110, color: '#657b83' },
+    ],
+    [
+      { x: 100, y: 380, width: 200, height: 140, color: '#4a3c31' },
+      { x: 350, y: 390, width: 230, height: 150, color: '#4a3c31' },
+      { x: 600, y: 380, width: 170, height: 130, color: '#4a3c31' },
+    ],
+    [
+      { x: 180, y: 420, width: 160, height: 110, color: '#7b4f3a' },
+      { x: 420, y: 430, width: 140, height: 100, color: '#7b4f3a' },
+      { x: 670, y: 410, width: 130, height: 95, color: '#7b4f3a' },
+    ]
+  ];
+
+  const clouds = [
+    { x: 120, y: 100, size: 28 },
+    { x: 250, y: 140, size: 20 },
+    { x: 380, y: 90, size: 35 },
+    { x: 600, y: 120, size: 30 },
+    { x: 720, y: 80, size: 25 },
+  ];
+
+  const trees = [
+    { x: 120, y: height - grassHeight, size: 60 },
+    { x: 310, y: height - grassHeight, size: 70 },
+    { x: 480, y: height - grassHeight, size: 50 },
+    { x: 670, y: height - grassHeight, size: 65 },
+  ];
+
+  function drawMountain(x, y, width, height, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + width / 2, y - height);
+    ctx.lineTo(x + width, y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#f0f0f0';
+    const peakX = x + width / 2;
+    const peakY = y - height;
+    ctx.beginPath();
+    ctx.moveTo(peakX, peakY);
+    ctx.lineTo(peakX - width * 0.08, peakY + height * 0.3);
+    ctx.lineTo(peakX + width * 0.08, peakY + height * 0.3);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawCloud(x, y, size) {
+    ctx.fillStyle = '#fff';
+    const radius = size / 3;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, 2 * Math.PI);
+    ctx.arc(x + radius, y - radius / 2, radius, 0, 2 * Math.PI);
+    ctx.arc(x + radius * 2, y, radius, 0, 2 * Math.PI);
+    ctx.arc(x + radius * 1.2, y + radius / 2, radius, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+
+  function drawTree(x, groundY, size) {
+    ctx.fillStyle = '#5b3a1a';
+    ctx.fillRect(x + size / 2 - 6, groundY - size * 0.5, 12, size * 0.5);
+    const baseY = groundY - size * 0.5;
+    ctx.fillStyle = '#2a7b2a';
+    for (let i = 0; i < 3; i++) {
+      const layerHeight = size * 0.35;
+      const layerWidth = size * (0.8 - i * 0.25);
+      const offsetY = baseY - i * (layerHeight * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(x + size / 2, offsetY - layerHeight);
+      ctx.lineTo(x + size / 2 - layerWidth / 2, offsetY);
+      ctx.lineTo(x + size / 2 + layerWidth / 2, offsetY);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  function drawGrass() {
+    const grassY = height - grassHeight;
+    ctx.fillStyle = '#1c6e1c';
+    ctx.fillRect(0, grassY, width, grassHeight);
+    ctx.strokeStyle = '#2fa72f';
+    ctx.lineWidth = 1;
+    for (let x = 10; x < width; x += 12) {
+      const h = 6 + Math.random() * 4;
+      ctx.beginPath();
+      ctx.moveTo(x, grassY + grassHeight);
+      ctx.lineTo(x, grassY + grassHeight - h);
+      ctx.stroke();
+    }
+  }
+
+  function drawTarget() {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, target.radius, 0, 2 * Math.PI);
+    ctx.fill();
+
+    ctx.fillStyle = '#e74c3c';
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, target.radius * 0.6, 0, 2 * Math.PI);
+    ctx.fill();
+
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, target.radius * 0.3, 0, 2 * Math.PI);
+    ctx.fill();
+
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, target.radius, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+
+  function updateTarget() {
+    target.x += direction.x * speed;
+    target.y += direction.y * speed;
+
+    if (target.x - target.radius < 0) {
+      target.x = target.radius;
+      direction.x *= -1;
+    }
+    if (target.x + target.radius > width) {
+      target.x = width - target.radius;
+      direction.x *= -1;
+    }
+    if (target.y - target.radius < 0) {
+      target.y = target.radius;
+      direction.y *= -1;
+    }
+    if (target.y + target.radius > height - grassHeight) {
+      target.y = height - grassHeight - target.radius;
+      direction.y *= -1;
+    }
+  }
+
+  // Suporta clique e toque
+  function onPointerDown(e) {
+    if (!running) return;
+    const rect = canvas.getBoundingClientRect();
+    const clickX = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+    const clickY = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+
+    const dist = Math.hypot(clickX - target.x, clickY - target.y);
+
+    if (dist <= target.radius) {
+      score += Math.floor(target.radius * 2);
+      scoreEl.textContent = score;
+
+      target.radius = Math.max(12, target.radius * 0.85);
+      speed = Math.min(10, speed * 1.15);
+
+      playShootSound();
+    }
+  }
+
+  canvas.addEventListener('click', onPointerDown);
+  canvas.addEventListener('touchstart', onPointerDown);
+
+  function drawClouds() {
+    clouds.forEach(c => {
+      drawCloud(c.x, c.y, c.size);
+    });
+  }
+
+  function drawAllMountains() {
+    mountainLayers.forEach(layer => {
+      layer.forEach(m => {
+        drawMountain(m.x, m.y, m.width, m.height, m.color);
+      });
+    });
+  }
+
+  function drawAllTrees() {
+    trees.forEach(t => {
+      drawTree(t.x, t.y, t.size);
+    });
+  }
+
+  function gameLoop() {
+    if (!running) return;
+    ctx.clearRect(0, 0, width, height);
+
+    drawClouds();
+    drawAllMountains();
+    drawGrass();
+    drawAllTrees();
+
+    updateTarget();
+    drawTarget();
+
+    requestAnimationFrame(gameLoop);
+  }
+
+  // Função para buscar e mostrar localização
+  function updateLocation() {
+    if (!navigator.geolocation) {
+      locationDiv.textContent = 'Geolocalização não suportada.';
+      return;
+    }
+
+    locationDiv.textContent = 'Buscando localização...';
+
+    navigator.geolocation.getCurrentPosition(position => {
+      const lat = position.coords.latitude.toFixed(5);
+      const lon = position.coords.longitude.toFixed(5);
+      locationDiv.textContent = `Sua localização: Lat ${lat}, Lon ${lon}`;
+    }, (error) => {
+      locationDiv.textContent = 'Erro ao obter localização.';
+    });
+  }
+
+  function startGame() {
+    score = 0;
+    timeLeft = 30;
+    target.radius = 50;
+    speed = 2.0;
+    direction.x = Math.random() < 0.5 ? 1 : -1;
+    direction.y = Math.random() < 0.5 ? 1 : -1;
+    target.x = width / 2;
+    target.y = height / 2;
+    running = true;
+
+    startScreen.style.display = 'none';
+    endScreen.style.display = 'none';
+    hud.style.display = 'flex';
+    canvas.style.display = 'block';
+
+    scoreEl.textContent = score;
+    timerEl.textContent = timeLeft;
+
+    if (window.countdownInterval) clearInterval(window.countdownInterval);
+
+    window.countdownInterval = setInterval(() => {
+      timeLeft--;
+      timerEl.textContent = timeLeft;
+      if (timeLeft <= 0) {
+        endGame();
+      }
+    }, 1000);
+
+    // Se for você, mostra localização
+    if (isUserFontana()) {
+      locationDiv.style.display = 'block';
+      updateLocation();
+    } else {
+      locationDiv.style.display = 'none';
+      locationDiv.textContent = '';
+    }
+
+    resizeCanvas();
+    gameLoop();
+  }
+
+  function endGame() {
+    running = false;
+    clearInterval(window.countdownInterval);
+    startScreen.style.display = 'none';
+    hud.style.display = 'none';
+    canvas.style.display = 'none';
+
+    finalScoreEl.textContent = `Sua pontuação final foi: ${score}`;
+    endScreen.style.display = 'block';
+
+    // Esconde localização ao terminar
+    locationDiv.style.display = 'none';
+    locationDiv.textContent = '';
+  }
+
+  startBtn.onclick = () => {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    startGame();
+  };
+
+  restartBtn.onclick = () => {
+    endScreen.style.display = 'none';
+    startScreen.style.display = 'block';
+  };
+
+  resizeCanvas();
+})();
+</script>
+
+</body>
+</html>
+
+
